@@ -50,7 +50,6 @@ export async function initBaileys() {
     logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "warn" }),
     printQRInTerminal: false,
     auth: state,
-    generateHighQualityLinkPreview: true,
     syncFullHistory: false,
     markOnlineOnConnect: false,
     shouldIgnoreJid: (jid) =>

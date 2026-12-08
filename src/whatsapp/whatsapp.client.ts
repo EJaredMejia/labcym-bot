@@ -37,7 +37,7 @@ function normalizeJid(to: string): string {
 export async function sendTextMessage(params: SendBaileysTextMessageParams) {
   const socket = getBaileysSocket();
   const jid = normalizeJid(params.to);
-  return socket.sendMessage(jid, { text: params.text });
+  return socket.sendMessage(jid, { text: params.text, linkPreview: null });
 }
 
 /**
@@ -82,6 +82,6 @@ export async function sendMenuMessage(params: SendBaileysMenuMessageParams) {
     formatted += `\n_Responde con el número de tu opción._`;
   }
 
-  return socket.sendMessage(jid, { text: formatted });
+  return socket.sendMessage(jid, { text: formatted, linkPreview: null });
 }
 
