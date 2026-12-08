@@ -30,7 +30,7 @@ export async function initBaileys() {
 
   socket = makeWASocket({
     version,
-    logger: pino({ level: "silent" }),
+    logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "warn" }),
     printQRInTerminal: false,
     auth: state,
     generateHighQualityLinkPreview: true,
@@ -65,6 +65,7 @@ export async function initBaileys() {
         (lastDisconnect?.error as Boom)?.output?.statusCode !==
         DisconnectReason.loggedOut;
 
+      console.log(`Connection closed: ${lastDisconnect?.error?.message}`);
       if (shouldReconnect) {
         console.log("Connection closed. Reconnecting in 3s...");
         setTimeout(() => initBaileys(), 3000);
@@ -79,12 +80,17 @@ export async function initBaileys() {
   });
 
   sock.ev.on("messages.upsert", async (m) => {
+    console.log(`[DEBUG] messages.upsert type=${m.type} count=${m.messages.length}`);
     if (m.type !== "notify") return;
 
     const isDev = process.env.NODE_ENV !== "production";
 
     for (const msg of m.messages) {
-      if (!msg.message || msg.key.remoteJid === "status@broadcast") {
+      if (msg.key.remoteJid === "status@broadcast") continue;
+
+      // Undecryptable messages arrive with no content; log them instead of dropping silently
+      if (!msg.message) {
+        console.warn(`[WARN] Empty message from ${msg.key.remoteJid} (stubType=${msg.messageStubType}, params=${msg.messageStubParameters?.join(",")})`);
         continue;
       }
 
