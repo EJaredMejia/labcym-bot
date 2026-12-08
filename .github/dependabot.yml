@@ -1,0 +1,11 @@
+version: 2
+updates:
+  - package-ecosystem: "bun"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      # Baileys gets its own PR: its updates are the ones that break the bot
+      everything-else:
+        patterns: ["*"]
+        exclude-patterns: ["@whiskeysockets/baileys"]

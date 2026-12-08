@@ -1,5 +1,6 @@
 import makeWASocket, {
   DisconnectReason,
+  WAMessageStubType,
   fetchLatestBaileysVersion,
   type WASocket,
 } from "@whiskeysockets/baileys";
@@ -9,8 +10,24 @@ import qrcode from "qrcode-terminal";
 import { processUserMessage } from "./whatsapp.service";
 import { useRedisAuthState } from "../redis/redis-auth.service";
 import { pauseChat, resumeChat } from "../redis/session.service";
+import { sendNtfyAlert } from "../notifications/ntfy.service";
 
 let socket: WASocket | null = null;
+let lastDecryptAlertAt = 0;
+let consecutiveDisconnects = 0;
+const RECONNECT_LOOP_ALERT_THRESHOLD = 5;
+
+if (!process.env.NTFY_HEALTH_TOPIC) {
+  console.warn("[WARN] NTFY_HEALTH_TOPIC is not set; bot health alerts are disabled.");
+}
+
+function sendBotHealthAlert(title: string, message: string) {
+  sendNtfyAlert({
+    topic: process.env.NTFY_HEALTH_TOPIC || "",
+    title,
+    message,
+  }).catch((err) => console.error("💥 Failed to send health alert:", err));
+}
 
 export function getBaileysSocket(): WASocket {
   if (!socket) {
@@ -72,6 +89,15 @@ export async function initBaileys() {
       sock.ev.removeAllListeners("connection.update");
       sock.ev.removeAllListeners("creds.update");
 
+      consecutiveDisconnects++;
+      // Unrecoverable codes (replaced session, bad session) reconnect forever without this
+      if (consecutiveDisconnects === RECONNECT_LOOP_ALERT_THRESHOLD) {
+        sendBotHealthAlert(
+          "Labcym Bot: no logra reconectar",
+          `El bot se ha desconectado ${consecutiveDisconnects} veces seguidas (último status=${statusCode}). Revisa los logs.`,
+        );
+      }
+
       if (shouldReconnect) {
         console.log("Reconnecting in 3s...");
         setTimeout(
@@ -84,10 +110,15 @@ export async function initBaileys() {
         );
       } else {
         console.log(
-          "Logged out from WhatsApp. Clear auth folder and restart to re-scan.",
+          "Logged out from WhatsApp. Delete the baileys_auth:* keys in Redis and restart to re-scan.",
+        );
+        sendBotHealthAlert(
+          "Labcym Bot: desconectado de WhatsApp",
+          "El bot fue cerrado de sesión. Borra las llaves baileys_auth en Redis, reinicia y escanea el QR.",
         );
       }
     } else if (connection === "open") {
+      consecutiveDisconnects = 0;
       console.log("✅ Successfully connected to WhatsApp via Baileys!");
     }
   });
@@ -102,6 +133,16 @@ export async function initBaileys() {
       // Undecryptable messages arrive with no content; log them instead of dropping silently
       if (!msg.message) {
         console.warn(`[WARN] Empty message from ${msg.key.remoteJid} (stubType=${msg.messageStubType}, params=${msg.messageStubParameters?.join(",")})`);
+
+        // Max one alert per hour so a burst of failures doesn't spam the phone
+        const isDecryptFailure = msg.messageStubType === WAMessageStubType.CIPHERTEXT;
+        if (isDecryptFailure && Date.now() - lastDecryptAlertAt > 3600_000) {
+          lastDecryptAlertAt = Date.now();
+          sendBotHealthAlert(
+            "Labcym Bot: mensajes sin descifrar",
+            `El bot no pudo descifrar un mensaje (${msg.messageStubParameters?.join(",") || "sin detalle"}). Puede que no esté respondiendo; revisa los logs o actualiza Baileys.`,
+          );
+        }
         continue;
       }
 
