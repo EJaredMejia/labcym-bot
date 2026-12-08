@@ -61,14 +61,27 @@ export async function initBaileys() {
     }
 
     if (connection === "close") {
-      const shouldReconnect =
-        (lastDisconnect?.error as Boom)?.output?.statusCode !==
-        DisconnectReason.loggedOut;
+      const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
+      const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
 
-      console.log(`Connection closed: ${lastDisconnect?.error?.message}`);
+      console.log(
+        `Connection closed (status=${statusCode}, reason=${lastDisconnect?.error?.message ?? "none"})`,
+      );
+      // Drop the dead socket's listeners so they can't double-process messages after reconnect
+      sock.ev.removeAllListeners("messages.upsert");
+      sock.ev.removeAllListeners("connection.update");
+      sock.ev.removeAllListeners("creds.update");
+
       if (shouldReconnect) {
-        console.log("Connection closed. Reconnecting in 3s...");
-        setTimeout(() => initBaileys(), 3000);
+        console.log("Reconnecting in 3s...");
+        setTimeout(
+          () =>
+            initBaileys().catch((err) => {
+              console.error("💥 Reconnect failed, exiting so systemd restarts us:", err);
+              process.exit(1);
+            }),
+          3000,
+        );
       } else {
         console.log(
           "Logged out from WhatsApp. Clear auth folder and restart to re-scan.",
@@ -86,8 +99,6 @@ export async function initBaileys() {
     const isDev = process.env.NODE_ENV !== "production";
 
     for (const msg of m.messages) {
-      if (msg.key.remoteJid === "status@broadcast") continue;
-
       // Undecryptable messages arrive with no content; log them instead of dropping silently
       if (!msg.message) {
         console.warn(`[WARN] Empty message from ${msg.key.remoteJid} (stubType=${msg.messageStubType}, params=${msg.messageStubParameters?.join(",")})`);
@@ -125,7 +136,7 @@ export async function initBaileys() {
       if (isSelfChat && botNumber) {
         rawPhone = botNumber;
       } else if (remoteJid.endsWith("@lid")) {
-        const altJid = (msg.key as any).remoteJidAlt || (msg.key as any).participantAlt || msg.key.participant;
+        const altJid = msg.key.remoteJidAlt || msg.key.participantAlt || msg.key.participant;
         if (altJid && altJid.includes("@s.whatsapp.net")) {
           rawPhone = altJid.split("@")[0].split(":")[0].replace(/\D/g, "");
         } else {
